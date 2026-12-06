@@ -1,0 +1,10 @@
+# Đóng gói tiện ích (file .pem là khóa ký riêng, không bao giờ đưa lên)
+*.crx
+*.pem
+*.zip
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
