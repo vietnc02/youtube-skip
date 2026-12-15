@@ -44,28 +44,6 @@
       !!player.querySelector(".ytp-ad-player-overlay, .ytp-ad-player-overlay-layout, .video-ads .ytp-ad-module > *");
   }
 
-  function press(el) {
-    const r = el.getBoundingClientRect();
-    const opts = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
-    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"]) {
-      const Ctor = type.startsWith("pointer") ? PointerEvent : MouseEvent;
-      el.dispatchEvent(new Ctor(type, opts));
-    }
-    el.click();
-  }
-
-  // YouTube chỉ nhận cú bấm chuột thật, bỏ qua cú bấm do tiện ích tạo (đã kiểm tra trên YouTube thật 12/2026).
-  // Nên sau khi bấm, nếu quảng cáo vẫn còn thì tua quảng cáo tới cuối: kết quả giống hệt bấm "Bỏ qua".
-  // Chỉ tua khi player đang ở chế độ quảng cáo (ad-showing), để không bao giờ tua video chính.
-  function finishAd(player) {
-    const video = player.querySelector("video");
-    if (player.classList.contains("ad-showing") && video && isFinite(video.duration) && video.duration > 0) {
-      video.currentTime = video.duration;
-      return true;
-    }
-    return false;
-  }
-
   function report(kind, extra) {
     try { chrome.runtime.sendMessage({ kind, ...extra }); } catch (e) { /* tiện ích vừa được nạp lại */ }
   }
@@ -83,29 +61,29 @@
     setTimeout(() => t.remove(), 2100);
   }
 
-  let pressedAt = 0, pressedBtn = null, triedSeek = false, triedTrusted = false;
+  // Chỉ bấm bằng cú bấm chuột thật (isTrusted), nhờ background gửi qua chrome.debugger.
+  // KHÔNG bấm giả (el.click / dispatchEvent) và KHÔNG tua quảng cáo: đã thử trên YouTube thật 12/2026,
+  // YouTube nhận cú bấm giả nhưng coi đó là trình chặn quảng cáo và hiện cảnh báo ngay; tua quảng cáo cũng bị bắt.
+  const RETRY_MS = 1500, MAX_TRIES = 3;
+  let clickedBtn = null, clickedAt = 0, tries = 0, pending = null;
   function tick() {
+    const now = Date.now();
+    if (pending && (!isAdPlaying(pending.player) || !findSkipButton(pending.player))) {
+      toast(pending.player);  // quảng cáo đã qua sau cú bấm
+      report("skipped");
+      console.info("[YouTube Skip] đã bỏ qua quảng cáo");
+      pending = null;
+    }
     for (const player of document.querySelectorAll(".html5-video-player")) {
       if (!isAdPlaying(player)) continue;
       const btn = findSkipButton(player);
       if (!btn) continue;
-      const now = Date.now();
-      if (btn !== pressedBtn || now - pressedAt > 4000) {
-        pressedBtn = btn; pressedAt = now; triedSeek = false; triedTrusted = false;
-        press(btn);
-        toast(player);
-        report("skipped");
-        console.info("[YouTube Skip] đã bấm Bỏ qua quảng cáo");
-      } else if (now - pressedAt > 250 && !triedSeek) {
-        triedSeek = true;  // đã bấm mà quảng cáo vẫn còn: tua quảng cáo tới cuối
-        if (finishAd(player)) console.info("[YouTube Skip] YouTube không nhận cú bấm, tua quảng cáo tới cuối");
-      } else if (now - pressedAt > 900 && !triedTrusted) {
-        // Vẫn còn (vd. quảng cáo đang dừng hoặc đứng ở màn hình chờ): nhờ background bấm bằng cú bấm thật.
-        triedTrusted = true;
-        const r = btn.getBoundingClientRect();
-        report("trusted-click", { x: r.left + r.width / 2, y: r.top + r.height / 2 });
-        console.info("[YouTube Skip] dùng cú bấm thật (chrome.debugger)");
-      }
+      if (btn === clickedBtn && (now - clickedAt < RETRY_MS || tries >= MAX_TRIES)) continue;
+      tries = btn === clickedBtn ? tries + 1 : 1;
+      clickedBtn = btn; clickedAt = now; pending = { player };
+      const r = btn.getBoundingClientRect();
+      report("trusted-click", { x: r.left + r.width / 2, y: r.top + r.height / 2 });
+      console.info("[YouTube Skip] bấm Bỏ qua bằng cú bấm thật (lần " + tries + ")");
     }
   }
 
