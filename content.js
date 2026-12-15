@@ -82,7 +82,10 @@
       tries = btn === clickedBtn ? tries + 1 : 1;
       clickedBtn = btn; clickedAt = now; pending = { player };
       const r = btn.getBoundingClientRect();
-      report("trusted-click", { x: r.left + r.width / 2, y: r.top + r.height / 2 });
+      // Tab ẩn: bấm chuột không tới được, nên đặt focus vào nút rồi nhờ background nhấn Enter thật.
+      let key = false;
+      if (document.hidden) { btn.focus({ preventScroll: true }); key = document.activeElement === btn; }
+      report("trusted-click", { x: r.left + r.width / 2, y: r.top + r.height / 2, key });
       console.info("[YouTube Skip] bấm Bỏ qua bằng cú bấm thật (lần " + tries + ")");
     }
   }

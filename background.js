@@ -16,7 +16,7 @@ const skipped = {};
 chrome.runtime.onMessage.addListener((msg, sender) => {
   const tabId = sender.tab && sender.tab.id;
   if (tabId == null) return;
-  if (msg.kind === "trusted-click") { trustedClick(tabId, msg.x, msg.y); return; }
+  if (msg.kind === "trusted-click") { trustedClick(tabId, msg); return; }
   if (msg.kind === "skipped") skipped[tabId] = (skipped[tabId] || 0) + 1;
   const n = skipped[tabId] || 0;
   chrome.action.setBadgeBackgroundColor({ tabId, color: "#1e8e3e" });
@@ -25,10 +25,13 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 });
 chrome.tabs.onRemoved.addListener((tabId) => delete skipped[tabId]);
 
-// YouTube chỉ nhận cú bấm thật (isTrusted). Khi bấm thường và tua đều không ăn (quảng cáo đang dừng, đứng ở
-// màn hình chờ...), gắn chrome.debugger vào tab trong tích tắc để bấm đúng vào nút "Bỏ qua", rồi gỡ ra ngay.
+// YouTube chỉ nhận cú bấm thật (isTrusted). Gắn chrome.debugger vào tab trong tích tắc để bấm "Bỏ qua", rồi gỡ ra ngay.
 // Chrome sẽ hiện thanh thông báo "đang gỡ lỗi trình duyệt" trong lúc đó; không đọc hay gửi dữ liệu gì.
-async function trustedClick(tabId, x, y) {
+// Tab đang ẩn (bạn ở tab khác, cửa sổ bị che/thu nhỏ): cú bấm chuột giả lập bị treo, nên khi đó content.js đặt
+// focus vào nút và ở đây nhấn phím Enter thật: trình duyệt biến nó thành cú bấm thật vào nút (đã thử 12/2026).
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
+
+async function trustedClick(tabId, msg) {
   const target = { tabId };
   try {
     await chrome.debugger.attach(target, "1.3");
@@ -37,8 +40,16 @@ async function trustedClick(tabId, x, y) {
     return;
   }
   try {
-    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
-      await chrome.debugger.sendCommand(target, "Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? "none" : "left", clickCount: 1 });
+    if (msg.key) {
+      for (const type of ["keyDown", "keyUp"]) {
+        await withTimeout(chrome.debugger.sendCommand(target, "Input.dispatchKeyEvent",
+          { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...(type === "keyDown" ? { text: "\r" } : {}) }), 3000);
+      }
+    } else {
+      for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+        await withTimeout(chrome.debugger.sendCommand(target, "Input.dispatchMouseEvent",
+          { type, x: msg.x, y: msg.y, button: type === "mouseMoved" ? "none" : "left", clickCount: 1 }), 3000);
+      }
     }
   } catch (e) {
     console.warn("YouTube Skip: bấm thật thất bại", e);
